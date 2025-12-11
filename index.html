@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>呼吸调和球 • 极致治愈版</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body,html{margin:0;padding:0;height:100%;overflow:hidden;background:#000;font-family:'Microsoft YaHei',sans-serif;}
+  #overlay, #endScreen{
+    position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    color:#a8f0f0;text-align:center;z-index:100;
+  }
+  #overlay{background:rgba(0,0,0,0.92);}
+  #endScreen{pointer-events:auto;}
+  button{
+    margin-top:30px;padding:16px 48px;font-size:22px;background:rgba(168,240,240,0.15);
+    color:#a8f0f0;border:1px solid #69eaea;border-radius:60px;cursor:pointer;
+    -webkit-backdrop-filter:blur(10px); /* Safari 支持 */
+    backdrop-filter:blur(10px);
+    transition:all .4s;box-shadow:0 8px 32px rgba(105,234,234,0.2);
+  }
+  button:hover{transform:scale(1.05);background:rgba(168,240,240,0.3);}
+  h1{font-size:3rem;margin:0;background:linear-gradient(90deg,#a8f0f0,#ffb3f3);
+    -webkit-background-clip:text; /* Safari/WebKit 支持，先声明这个 */
+    background-clip:text;
+    -webkit-text-fill-color:transparent; /* 兼容 Safari */
+    color:transparent;
+  }
+  p{font-size:1.4rem;opacity:0.9;}
+  canvas{display:block;}
+</style>
+</head>
+<body>
+
+<div id="overlay">
+  <h1>呼吸调和球</h1>
+  <p>闭上眼睛也看得见的温柔<br>跟随光球一起深呼吸，你会好起来</p>
+  <button id="startBtn">开始疗愈</button>
+</div>
+
+<div id="endScreen" style="display:none;">
+  <h1>你已经做得很好了</h1>
+  <p>这份平静属于你<br>随时可以再回来</p>
+  <button id="backBtn">返回聊天</button>
+</div>
+
+<!-- 提前结束按钮 -->
+<button id="stopBtn" style="position:fixed; top:20px; right:20px; padding:10px 20px; font-size:16px; background:rgba(168,240,240,0.15); color:#a8f0f0; border:1px solid #69eaea; border-radius:30px; cursor:pointer; -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); transition:all .4s; box-shadow:0 4px 16px rgba(105,234,234,0.2); z-index:200; display:none;">提前结束</button>
+
+<!-- 文字提示元素 -->
+<div id="breathGuide" style="position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); text-align:center; z-index:300; pointer-events:none;">
+  <div id="guideText" style="font-size:3rem; color:#a8f0f0; font-weight:bold; margin-bottom:20px; text-shadow:0 0 20px rgba(168,240,240,0.5); transition:all .5s ease;"></div>
+  <div id="subGuideText" style="font-size:1.5rem; color:#ffb3f3; opacity:0.8; transition:all .5s ease;"></div>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+// ==================== 核心参数 ====================
+const BREATHE_IN = 4000;
+const HOLD       = 4000;
+const BREATHE_OUT= 8000;
+const CYCLES     = 6;
+const TOTAL_TIME = (BREATHE_IN + HOLD + BREATHE_OUT) * CYCLES;
+
+// ==================== Canvas 初始化 ====================
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let startTime = 0;
+
+// 设置 Canvas 大小
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// ==================== 粒子系统 ====================
+class Particle {
+  constructor() {
+    this.reset();
+  }
+  
+  reset() {
+    this.x = (Math.random() - 0.5) * canvas.width;
+    this.y = (Math.random() - 0.5) * canvas.height;
+    this.vx = (Math.random() - 0.5) * 0.5;
+    this.vy = (Math.random() - 0.5) * 0.5;
+    this.size = Math.random() * 2 + 0.5;
+    this.opacity = Math.random() * 0.6 + 0.2;
+    this.color = `rgba(168, 240, 240, ${this.opacity})`;
+  }
+  
+  update() {
+    this.x += this.vx;
+    this.y += this.vy;
+    
+    // 边界检测
+    if (Math.abs(this.x) > canvas.width / 2 || Math.abs(this.y) > canvas.height / 2) {
+      this.reset();
+    }
+  }
+  
+  draw() {
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+const particles = [];
+for (let i = 0; i < 500; i++) {
+  particles.push(new Particle());
+}
+
+// ==================== 中文语音合成（零依赖）===================
+let isSpeaking = false;
+function speak(text) {
+  if(isSpeaking) return;
+  isSpeaking = true;
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = 'zh-CN';
+  utter.rate = 0.8; // 语速稍慢，更显温柔
+  utter.pitch = 1.2; // 音调稍高，更显亲切
+  utter.volume = 0.8; // 音量适中
+
+  const voices = speechSynthesis.getVoices();
+  // 优先选择更温柔的女性音色，尝试多种关键词匹配
+  let preferredVoice = voices.find(v => 
+    v.lang === 'zh-CN' && 
+    (v.name.includes('温柔') || v.name.includes('甜美') || v.name.includes('女') || v.name.includes('Xiaoxiao') || v.name.includes('Tingting'))
+  ) || voices.find(v => v.lang === 'zh-CN') || voices[0];
+  utter.voice = preferredVoice;
+
+  utter.onend = () => isSpeaking = false;
+  speechSynthesis.speak(utter);
+}
+
+// 解决语音合成初始没有声音的问题
+window.speechSynthesis.onvoiceschanged = function() {
+  // 当语音列表加载完成时，不执行任何操作，只是确保语音列表可用
+};
+
+// ==================== 开始呼吸 ====================
+document.getElementById('startBtn').onclick = start;
+
+function start() {
+  document.getElementById('overlay').style.display = 'none';
+  // 显示提前结束按钮
+  document.getElementById('stopBtn').style.display = 'block';
+  
+  // 显示训练开始提示
+  const guideText = document.getElementById('guideText');
+  const subGuideText = document.getElementById('subGuideText');
+  guideText.textContent = '正念呼吸训练开始';
+  subGuideText.textContent = '跟随光球一起深呼吸';
+  
+  // 初始阶段：小球静止，不显示呼吸指令文字
+  // 隐藏呼吸指令文字
+  setTimeout(() => {
+    subGuideText.textContent = '';
+    guideText.textContent = '';
+  }, 3000);
+
+  // 起始引导语音
+  speak("准备好了吗？我们开始深呼吸……");
+  
+  // 延迟3秒后才真正开始呼吸动画和引导
+  setTimeout(() => {
+    // 设置正式开始时间
+    startTime = performance.now();
+    
+    // 完整的 6 轮语音引导（每轮自动发声）
+  let cycle = 0;
+  const guide = setInterval(()=>{
+    if(cycle >= CYCLES) {
+      clearInterval(guide);
+      // 隐藏提前结束按钮
+      document.getElementById('stopBtn').style.display = 'none';
+      // 立即清除呼吸指令文字
+      guideText.textContent = '';
+      // 延迟显示结束屏幕
+      setTimeout(()=>{
+        document.getElementById('endScreen').style.display='flex';
+      }, 5000);
+      return;
+    }
+    speak(`第${cycle+1}次，吸气……`);
+    setTimeout(()=>speak("屏住……"), BREATHE_IN);
+    setTimeout(()=>speak("慢慢呼气……"), BREATHE_IN + HOLD);
+    cycle++;
+  }, BREATHE_IN + HOLD + BREATHE_OUT);
+  }, 3000);
+}
+
+// 返回聊天
+document.getElementById('backBtn').onclick = () => {
+  window.location.href = 'https://www.coze.cn/store/agent/7568037811015221291?bot_id=true&bid=6ie6uolv05g09';
+};
+
+// 提前结束按钮功能
+document.getElementById('stopBtn').onclick = () => {
+  window.location.href = 'https://www.coze.cn/store/agent/7568037811015221291?bot_id=true&bid=6ie6uolv05g09';
+};
+
+// ==================== 解压动画 ====================
+// 流动光带动画
+class LightStreamAnimation {
+  constructor() {
+    this.streams = [];
+    for (let i = 0; i < 5; i++) {
+      this.streams.push({
+        x: Math.random() * canvas.width,
+        y: -100,
+        width: 20 + Math.random() * 40,
+        height: 200 + Math.random() * 300,
+        speed: 1 + Math.random() * 2,
+        opacity: 0.3 + Math.random() * 0.5,
+        hue: Math.random() * 360,
+        angle: Math.random() * Math.PI / 4 - Math.PI / 8
+      });
+    }
+  }
+  
+  update() {
+    this.streams.forEach(stream => {
+      stream.y += stream.speed;
+      stream.hue += 0.5;
+      
+      if (stream.y > canvas.height + 200) {
+        stream.y = -200;
+        stream.x = Math.random() * canvas.width;
+        stream.angle = Math.random() * Math.PI / 4 - Math.PI / 8;
+      }
+    });
+  }
+  
+  draw() {
+    ctx.save();
+    this.streams.forEach(stream => {
+      ctx.save();
+      ctx.translate(stream.x, stream.y);
+      ctx.rotate(stream.angle);
+      
+      const gradient = ctx.createLinearGradient(0, 0, stream.width, stream.height);
+      const hue = stream.hue % 360;
+      gradient.addColorStop(0, `hsla(${hue}, 100%, 70%, 0)`);
+      gradient.addColorStop(0.5, `hsla(${hue}, 100%, 70%, ${stream.opacity})`);
+      gradient.addColorStop(1, `hsla(${hue}, 100%, 70%, 0)`);
+      
+      ctx.fillStyle = gradient;
+      ctx.fillRect(-stream.width / 2, 0, stream.width, stream.height);
+      ctx.restore();
+    });
+    ctx.restore();
+  }
+}
+
+// 星云旋转动画（优化性能）
+class NebulaAnimation {
+  constructor() {
+    this.stars = [];
+    this.rotation = 0;
+    // 减少星星数量以优化性能
+    for (let i = 0; i < 150; i++) {
+      this.stars.push({
+        distance: Math.random() * Math.min(canvas.width, canvas.height) * 0.4,
+        angle: Math.random() * Math.PI * 2,
+        speed: (Math.random() - 0.5) * 0.01,
+        size: Math.random() * 2 + 1,
+        opacity: Math.random() * 0.6 + 0.2
+      });
+    }
+  }
+  
+  update() {
+    this.rotation += 0.001;
+    this.stars.forEach(star => {
+      star.angle += star.speed;
+    });
+  }
+  
+  draw() {
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(this.rotation);
+    
+    // 星云背景
+    const nebulaGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.min(canvas.width, canvas.height) * 0.4);
+    nebulaGradient.addColorStop(0, 'rgba(168, 240, 240, 0.1)');
+    nebulaGradient.addColorStop(0.5, 'rgba(255, 179, 243, 0.15)');
+    nebulaGradient.addColorStop(1, 'rgba(168, 240, 240, 0.05)');
+    
+    ctx.fillStyle = nebulaGradient;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(canvas.width, canvas.height) * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // 旋转星星
+    this.stars.forEach(star => {
+      const x = Math.cos(star.angle) * star.distance;
+      const y = Math.sin(star.angle) * star.distance;
+      
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(-this.rotation);
+      
+      // 简化星星绘制，移除光芒效果以优化性能
+      const starGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, star.size);
+      starGradient.addColorStop(0, `rgba(255, 255, 255, ${star.opacity})`);
+      starGradient.addColorStop(1, `rgba(255, 255, 255, 0)`);
+      
+      ctx.fillStyle = starGradient;
+      ctx.beginPath();
+      ctx.arc(0, 0, star.size, 0, Math.PI * 2);
+      ctx.fill();
+      
+      ctx.restore();
+    });
+    
+    ctx.restore();
+  }
+}
+
+// 流体动画（优化性能，减少粒子数量）
+class FluidAnimation {
+  constructor() {
+    this.particles = [];
+    // 减少粒子数量以优化性能
+    for (let i = 0; i < 100; i++) {
+      this.particles.push({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        vx: (Math.random() - 0.5) * 2,
+        vy: (Math.random() - 0.5) * 2,
+        size: 2 + Math.random() * 5,
+        opacity: 0.3 + Math.random() * 0.5
+      });
+    }
+  }
+  
+  update() {
+    this.particles.forEach(particle => {
+      particle.x += particle.vx;
+      particle.y += particle.vy;
+      
+      // 边界检测
+      if (particle.x < 0 || particle.x > canvas.width) {
+        particle.vx *= -1;
+      }
+      if (particle.y < 0 || particle.y > canvas.height) {
+        particle.vy *= -1;
+      }
+      
+      // 简化流体相互作用，只检测附近粒子以优化性能
+      this.particles.forEach(other => {
+        if (particle !== other) {
+          const dx = particle.x - other.x;
+          const dy = particle.y - other.y;
+          if (Math.abs(dx) < 50 && Math.abs(dy) < 50) {
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            if (distance < 50) {
+              const force = (50 - distance) / 50 * 0.1;
+              particle.vx += (dx / distance) * force;
+              particle.vy += (dy / distance) * force;
+            }
+          }
+        }
+      });
+      
+      // 速度限制
+      const speed = Math.sqrt(particle.vx * particle.vx + particle.vy * particle.vy);
+      if (speed > 3) {
+        particle.vx = (particle.vx / speed) * 3;
+        particle.vy = (particle.vy / speed) * 3;
+      }
+    });
+  }
+  
+  draw() {
+    ctx.save();
+    this.particles.forEach(particle => {
+      const gradient = ctx.createRadialGradient(
+        particle.x, particle.y, 0,
+        particle.x, particle.y, particle.size
+      );
+      gradient.addColorStop(0, `rgba(168, 240, 240, ${particle.opacity})`);
+      gradient.addColorStop(1, `rgba(168, 240, 240, 0)`);
+      
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+}
+
+// 气泡动画（优化性能）
+class BubbleAnimation {
+  constructor() {
+    this.bubbles = [];
+  }
+  
+  addBubble() {
+    // 限制最大气泡数量
+    if (this.bubbles.length < 30) {
+      this.bubbles.push({
+        x: Math.random() * canvas.width,
+        y: canvas.height + 20,
+        radius: 5 + Math.random() * 15,
+        vx: (Math.random() - 0.5) * 1.5,
+        vy: -1 - Math.random() * 1.5,
+        opacity: 0.2 + Math.random() * 0.5,
+        growth: 0.1 + Math.random() * 0.15
+      });
+    }
+  }
+  
+  update() {
+    // 降低气泡生成频率
+    if (Math.random() < 0.03) {
+      this.addBubble();
+    }
+    
+    this.bubbles.forEach((bubble, index) => {
+      bubble.x += bubble.vx;
+      bubble.y += bubble.vy;
+      bubble.radius += bubble.growth;
+      bubble.opacity -= 0.005;
+      
+      // 移除消失的气泡
+      if (bubble.y < -50 || bubble.opacity < 0) {
+        this.bubbles.splice(index, 1);
+      }
+    });
+  }
+  
+  draw() {
+    ctx.save();
+    this.bubbles.forEach(bubble => {
+      const gradient = ctx.createRadialGradient(
+        bubble.x - bubble.radius * 0.3, bubble.y - bubble.radius * 0.3, 0,
+        bubble.x, bubble.y, bubble.radius
+      );
+      gradient.addColorStop(0, `rgba(255, 255, 255, ${bubble.opacity * 0.8})`);
+      gradient.addColorStop(0.7, `rgba(168, 240, 240, ${bubble.opacity * 0.5})`);
+      gradient.addColorStop(1, `rgba(168, 240, 240, 0)`);
+      
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(bubble.x, bubble.y, bubble.radius, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // 简化气泡高光，只绘制一个小点
+      ctx.fillStyle = `rgba(255, 255, 255, ${bubble.opacity * 0.6})`;
+      ctx.beginPath();
+      ctx.arc(
+        bubble.x - bubble.radius * 0.3,
+        bubble.y - bubble.radius * 0.3,
+        bubble.radius * 0.2,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+}
+
+// 脉冲圆环动画
+class PulseRingAnimation {
+  constructor() {
+    this.rings = [];
+    this.centerX = canvas.width / 2;
+    this.centerY = canvas.height / 2;
+  }
+  
+  update() {
+    // 定期添加新环
+    if (Math.random() < 0.01) {
+      this.rings.push({
+        radius: 0,
+        maxRadius: Math.min(canvas.width, canvas.height) * 0.5,
+        width: 8 + Math.random() * 15,
+        opacity: 1,
+        speed: 1.5 + Math.random() * 2
+      });
+    }
+    
+    this.rings.forEach((ring, index) => {
+      ring.radius += ring.speed;
+      ring.opacity = 1 - (ring.radius / ring.maxRadius);
+      
+      // 移除完成的环
+      if (ring.opacity <= 0) {
+        this.rings.splice(index, 1);
+      }
+    });
+  }
+  
+  draw() {
+    ctx.save();
+    ctx.translate(this.centerX, this.centerY);
+    
+    this.rings.forEach(ring => {
+      // 确保半径值为非负数，避免createRadialGradient错误
+      const innerRadius = Math.max(ring.radius - ring.width / 2, 0);
+      const outerRadius = ring.radius + ring.width / 2;
+      
+      // 简化渐变，使用固定颜色以优化性能
+      const gradient = ctx.createRadialGradient(
+        0, 0, innerRadius,
+        0, 0, outerRadius
+      );
+      gradient.addColorStop(0, `rgba(168, 240, 240, 0)`);
+      gradient.addColorStop(0.5, `rgba(168, 240, 240, ${ring.opacity * 0.6})`);
+      gradient.addColorStop(1, `rgba(168, 240, 240, 0)`);
+      
+      ctx.strokeStyle = gradient;
+      ctx.lineWidth = ring.width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, ring.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    
+    ctx.restore();
+  }
+}
+
+// 彩色光波动画（遍布周围）
+class RainbowWaveAnimation {
+  constructor() {
+    this.waves = [];
+    this.maxWaves = 15; // 限制最大光波数量
+  }
+  
+  addWave() {
+    if (this.waves.length < this.maxWaves) {
+      // 在屏幕边缘或周围随机位置生成
+      const side = Math.floor(Math.random() * 4); // 0: 上, 1: 右, 2: 下, 3: 左
+      let x, y;
+      
+      switch(side) {
+        case 0: // 上
+          x = Math.random() * canvas.width;
+          y = -50;
+          break;
+        case 1: // 右
+          x = canvas.width + 50;
+          y = Math.random() * canvas.height;
+          break;
+        case 2: // 下
+          x = Math.random() * canvas.width;
+          y = canvas.height + 50;
+          break;
+        case 3: // 左
+          x = -50;
+          y = Math.random() * canvas.height;
+          break;
+      }
+      
+      this.waves.push({
+        x: x,
+        y: y,
+        vx: (Math.random() - 0.5) * 2,
+        vy: (Math.random() - 0.5) * 2,
+        radius: 10 + Math.random() * 30,
+        width: 5 + Math.random() * 15,
+        opacity: 0.3 + Math.random() * 0.5,
+        hue: Math.random() * 360,
+        speed: 1 + Math.random() * 2,
+        rotation: Math.random() * Math.PI * 2,
+        rotationSpeed: (Math.random() - 0.5) * 0.02
+      });
+    }
+  }
+  
+  update() {
+    // 定期添加新光波
+    if (Math.random() < 0.05) {
+      this.addWave();
+    }
+    
+    this.waves.forEach((wave, index) => {
+      // 移动光波
+      wave.x += wave.vx;
+      wave.y += wave.vy;
+      // 旋转光波
+      wave.rotation += wave.rotationSpeed;
+      // 更新颜色
+      wave.hue += 1;
+      // 光波大小变化
+      wave.radius += wave.speed * 0.5;
+      // 淡出效果
+      wave.opacity -= 0.005;
+      
+      // 移除超出边界或透明度过低的光波
+      if (
+        wave.x < -100 || 
+        wave.x > canvas.width + 100 || 
+        wave.y < -100 || 
+        wave.y > canvas.height + 100 ||
+        wave.opacity <= 0
+      ) {
+        this.waves.splice(index, 1);
+      }
+    });
+  }
+  
+  draw() {
+    ctx.save();
+    
+    this.waves.forEach(wave => {
+      ctx.save();
+      ctx.translate(wave.x, wave.y);
+      ctx.rotate(wave.rotation);
+      
+      // 确保半径值为非负数
+      const innerRadius = Math.max(wave.radius - wave.width / 2, 0);
+      const outerRadius = wave.radius + wave.width / 2;
+      
+      // 创建彩虹渐变
+      const gradient = ctx.createRadialGradient(
+        0, 0, innerRadius,
+        0, 0, outerRadius
+      );
+      
+      const hue = wave.hue % 360;
+      gradient.addColorStop(0, `hsla(${hue}, 100%, 70%, 0)`);
+      gradient.addColorStop(0.5, `hsla(${hue}, 100%, 70%, ${wave.opacity})`);
+      gradient.addColorStop(1, `hsla(${hue}, 100%, 70%, 0)`);
+      
+      ctx.strokeStyle = gradient;
+      ctx.lineWidth = wave.width;
+      ctx.lineCap = 'round';
+      
+      // 绘制多个同心环，增加层次感
+      for (let i = 0; i < 3; i++) {
+        const ringRadius = wave.radius + i * 20;
+        const ringInnerRadius = Math.max(ringRadius - wave.width / 2, 0);
+        const ringOuterRadius = ringRadius + wave.width / 2;
+        
+        const ringGradient = ctx.createRadialGradient(
+          0, 0, ringInnerRadius,
+          0, 0, ringOuterRadius
+        );
+        ringGradient.addColorStop(0, `hsla(${hue}, 100%, 70%, 0)`);
+        ringGradient.addColorStop(0.5, `hsla(${hue}, 100%, 70%, ${wave.opacity * (1 - i * 0.3)})`);
+        ringGradient.addColorStop(1, `hsla(${hue}, 100%, 70%, 0)`);
+        
+        ctx.strokeStyle = ringGradient;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      
+      ctx.restore();
+    });
+    
+    ctx.restore();
+  }
+}
+
+// 初始化解压动画
+const nebula = new NebulaAnimation();
+const fluid = new FluidAnimation();
+const bubbles = new BubbleAnimation();
+const pulseRings = new PulseRingAnimation();
+const rainbowWaves = new RainbowWaveAnimation();
+
+// 主动画循环
+function animate(time) {
+  // 提高背景透明度，减少重绘负担
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  
+  // 绘制解压动画（按顺序绘制，控制显示）
+  const animationPhase = Math.floor((time / 10000) % 5);
+  
+  switch(animationPhase) {
+    case 0: // 星云旋转动画
+      nebula.update();
+      nebula.draw();
+      break;
+    case 1: // 流体动画（小蝌蚪效果）
+      fluid.update();
+      fluid.draw();
+      break;
+    case 2: // 气泡动画
+      bubbles.update();
+      bubbles.draw();
+      break;
+    case 3: // 脉冲圆环动画
+      pulseRings.update();
+      pulseRings.draw();
+      break;
+    case 4: // 彩色光波动画（遍布周围）
+      rainbowWaves.update();
+      rainbowWaves.draw();
+      break;
+  }
+  
+  if(startTime) {
+    const elapsed = time - startTime;
+    const cycleTime = elapsed % (BREATHE_IN + HOLD + BREATHE_OUT);
+    let progress = 0;
+    let breatheValue = 0;
+    
+    // 获取文字提示元素
+    const guideText = document.getElementById('guideText');
+    
+    if (cycleTime <= BREATHE_IN) {
+      progress = cycleTime / BREATHE_IN;
+      // 使用easeInOutQuart，让吸气过程更平滑，与语音引导更匹配
+      breatheValue = easeInOutQuart(progress);
+      // 更新文字提示为吸气
+      guideText.textContent = '吸气';
+    } else if (cycleTime <= BREATHE_IN + HOLD) {
+      breatheValue = 1;
+      // 更新文字提示为屏住
+      guideText.textContent = '屏住';
+    } else {
+      progress = (cycleTime - BREATHE_IN - HOLD) / BREATHE_OUT;
+      // 使用easeInOutQuart，让呼气过程更平滑
+      breatheValue = 1 - easeInOutQuart(progress);
+      // 更新文字提示为呼气
+      guideText.textContent = '呼气';
+    }
+    
+    // 绘制呼吸球（始终显示，位于解压动画上方）
+    drawBreathingBall(breatheValue, time);
+    
+    // 绘制光晕环
+    drawRing(breatheValue);
+  }
+  
+  // 更新和绘制粒子
+  particles.forEach(particle => {
+    particle.update();
+    particle.draw();
+  });
+  
+  requestAnimationFrame(animate);
+}
+
+// 绘制呼吸球
+function drawBreathingBall(breath, time) {
+  const centerX = canvas.width / 2;
+  const centerY = canvas.height / 2;
+  const baseRadius = Math.min(canvas.width, canvas.height) * 0.2;
+  const radius = baseRadius + baseRadius * 0.3 * breath;
+  
+  // 确保半径为正数，避免createRadialGradient错误
+  const safeRadius = Math.max(radius, 1);
+  
+  // 球体渐变
+  const gradient = ctx.createRadialGradient(
+    centerX - safeRadius * 0.3, centerY - safeRadius * 0.3, 0,
+    centerX, centerY, safeRadius
+  );
+  
+  // 极光青到极光紫粉的渐变
+  const glowIntensity = 0.7 + Math.sin(time * 0.002) * 0.2;
+  gradient.addColorStop(0, `rgba(168, 240, 240, ${0.8 * glowIntensity})`);
+  gradient.addColorStop(0.5, `rgba(168, 240, 240, ${0.5 * glowIntensity})`);
+  gradient.addColorStop(0.8, `rgba(255, 179, 243, ${0.3 * glowIntensity})`);
+  gradient.addColorStop(1, `rgba(255, 179, 243, 0)`);
+  
+  ctx.save();
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, safeRadius, 0, Math.PI * 2);
+  ctx.fill();
+  
+  // 内部亮点
+  const innerGradient = ctx.createRadialGradient(
+    centerX - safeRadius * 0.2, centerY - safeRadius * 0.2, 0,
+    centerX, centerY, safeRadius * 0.5
+  );
+  innerGradient.addColorStop(0, `rgba(255, 255, 255, 0.8)`);
+  innerGradient.addColorStop(1, `rgba(168, 240, 240, 0)`);
+  
+  ctx.fillStyle = innerGradient;
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, safeRadius * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+  
+  ctx.restore();
+}
+
+// 绘制光晕环
+function drawRing(breath) {
+  const centerX = canvas.width / 2;
+  const centerY = canvas.height / 2;
+  const baseRadius = Math.min(canvas.width, canvas.height) * 0.4;
+  const radius = baseRadius + baseRadius * 0.2 * breath;
+  
+  ctx.save();
+  ctx.strokeStyle = 'rgba(136, 248, 255, 0.3)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  
+  // 外环
+  ctx.strokeStyle = 'rgba(136, 248, 255, 0.15)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, radius + 20, 0, Math.PI * 2);
+  ctx.stroke();
+  
+  ctx.restore();
+}
+
+// 缓动函数（更柔和）
+function easeOutQuart(t) { return 1 - (--t) * t * t * t; }
+function easeInQuart(t)  { return t * t * t * t; }
+function easeInOutQuart(t) { return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2; }
+
+// 启动动画
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
